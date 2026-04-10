@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const DEFAULT_CONFIG = {
+  backend: 'auto',  // 'auto' | 'openclaw' | 'hermes'
   openclaw: {
     home: '',
     workspace: ''
@@ -103,14 +104,44 @@ export function loadClawLibraryConfig() {
   };
 
   const merged = mergeConfig(DEFAULT_CONFIG, fileConfig);
-  const openclawHome = env.OPENCLAW_HOME || merged.openclaw.home || path.join(os.homedir(), '.openclaw');
-  const openclawWorkspace = env.OPENCLAW_WORKSPACE || merged.openclaw.workspace || path.join(openclawHome, 'workspace');
+
+  // Backend selection: explicit config > env > auto-detect
+  const backendOverride = env.CLAWLIBRARY_BACKEND || merged.backend || 'auto';
+
+  // Home path: support both OPENCLAW_HOME and HERMES_HOME env vars
+  let resolvedHome = env.OPENCLAW_HOME || env.HERMES_HOME || merged.openclaw.home;
+  if (!resolvedHome) {
+    // Auto-detect: prefer ~/.hermes if it exists, else ~/.openclaw
+    const hermesHome = path.join(os.homedir(), '.hermes');
+    const openclawHome = path.join(os.homedir(), '.openclaw');
+    if (backendOverride === 'hermes') {
+      resolvedHome = hermesHome;
+    } else if (backendOverride === 'openclaw') {
+      resolvedHome = openclawHome;
+    } else {
+      // Auto: check which one exists
+      resolvedHome = fs.existsSync(hermesHome) && fs.existsSync(path.join(hermesHome, 'config.yaml'))
+        ? hermesHome
+        : openclawHome;
+    }
+  }
+
+  const resolvedWorkspace = env.OPENCLAW_WORKSPACE || merged.openclaw.workspace || path.join(resolvedHome, 'workspace');
+
+  // Resolve effective backend id
+  let effectiveBackend = backendOverride;
+  if (effectiveBackend === 'auto') {
+    effectiveBackend = resolvedHome.includes('.hermes') || resolvedHome.endsWith('/hermes')
+      ? 'hermes'
+      : 'openclaw';
+  }
 
   return {
     ...merged,
+    backend: effectiveBackend,
     openclaw: {
-      home: openclawHome,
-      workspace: openclawWorkspace
+      home: resolvedHome,
+      workspace: resolvedWorkspace
     }
   };
 }
